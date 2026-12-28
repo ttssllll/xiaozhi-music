@@ -70,8 +70,14 @@ async function runOnce() {
       try {
         const msg = JSON.parse(text);
         if (msg.method) {
-          const name = msg.params && msg.params.name ? ` (${msg.params.name})` : '';
-          log(`云端 → 本地: ${msg.method}${name}`);
+          const p = msg.params || {};
+          let extra = p.name ? ` (${p.name})` : '';
+          if (p.arguments) {
+            let args = JSON.stringify(p.arguments);
+            if (args.length > 120) args = args.slice(0, 120) + '…';
+            extra += ' ' + args;
+          }
+          log(`云端 → 本地: ${msg.method}${extra}`);
         }
       } catch {}
       if (local.readyState === 1) local.send(text);
