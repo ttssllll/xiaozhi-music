@@ -50,6 +50,34 @@ function resourceLink(name, audioUrl) {
   };
 }
 
+// ─── 原版优先：搜索结果打分 ─────────────────────────────────
+// 各平台搜索结果里 DJ 版/伴奏/翻唱经常排在最前，这里按“歌名+歌手”匹配度重排，
+// 并把带改编标记的版本重罚，避免“点原版放 DJ”。
+const BAD_WORDS = ['dj', 'remix', '伴奏', '翻唱', 'cover', '片段', '铃声', '纯音乐',
+  '钢琴版', '加速版', '慢速', '抖音', 'live', '现场版', '合唱版', '串烧', '电音',
+  '混音', 'karaoke', 'instrumental', '女声版', '男声版', '童声', '试听版'];
+
+function norm(s) {
+  return String(s || '').toLowerCase().replace(/[\s\-_·,.，。、'"“”‘’（）()[\]【】!！?？]/g, '');
+}
+
+function songScore(song, keyword) {
+  const title = norm(song.name);
+  const artist = norm(Array.isArray(song.artist) ? song.artist.join('/') : song.artist);
+  const hay = title + ' ' + artist + ' ' + norm(song.album);
+  const tokens = String(keyword || '').split(/[\s,，]+/).map(norm).filter(Boolean);
+  let score = 0;
+  for (const t of tokens) {
+    const at = title.indexOf(t);
+    if (at === 0) score += 60;        // 歌名就在标题开头，最像正主
+    else if (at > 0) score += 40;
+    if (artist.includes(t)) score += 30; // 歌手也对上
+  }
+  score -= Math.min(title.length, 40) * 0.3; // 标题越短越可能是原版
+  for (const w of BAD_WORDS) if (hay.includes(norm(w))) score -= 80;
+  return score;
+}
+
 // ─── 工具定义 ───────────────────────────────────────────────
 const PLATFORMS = ['netease', 'tencent', 'kugou', 'kuwo'];
 
@@ -219,11 +247,11 @@ const TOOLS = [
   },
   {
     name: 'play',
-    description: '一句话点歌：搜索关键词→取第一首→返回可播放音频资源(ResourceLink)。优先 netease，可指定 platform。',
+    description: '一句话点歌：搜索关键词→按“歌名+歌手”匹配度挑选原版（自动排除 DJ版/伴奏/翻唱/片段）→返回可播放音频资源(ResourceLink)。优先 netease，可指定 platform。',
     inputSchema: {
       type: 'object',
       properties: {
-        keyword: { type: 'string', description: '歌名或“歌手 歌名”，如“周杰伦 稻香”' },
+        keyword: { type: 'string', description: '歌名或“歌名 歌手”，如“渡口 蔡琴”' },
         platform: { type: 'string', enum: PLATFORMS, description: '音乐平台', default: 'netease' },
         br: { type: 'integer', description: '码率(如 128/320)', default: 320 },
       },
@@ -233,13 +261,19 @@ const TOOLS = [
       const platform = args.platform || 'netease';
       const client = createClient(platform);
       const cookie = process.env[`METING_${platform.toUpperCase()}_COOKIE`] || process.env.METING_COOKIE;
-      const songsRaw = await client.search(args.keyword, { limit: 10 });
+      const songsRaw = await client.search(args.keyword, { limit: 20 });
       let songs = [];
       try { songs = JSON.parse(songsRaw); } catch { songs = []; }
       if (!Array.isArray(songs) || songs.length === 0) {
         return JSON.stringify({ playing: false, reason: `未搜索到「${args.keyword}」相关歌曲` });
       }
-      for (const s of songs.slice(0, 6)) {
+      // 原版优先：打分重排后再取歌，最多试前 8 个候选
+      const ranked = songs
+        .map((s, i) => ({ s, i, score: songScore(s, args.keyword) }))
+        .sort((a, b) => b.score - a.score || a.i - b.i)
+        .slice(0, 8)
+        .map(x => x.s);
+      for (const s of ranked) {
         const id = s.id || s.url_id;
         if (!id) continue;
         const urlRaw = await (() => {
