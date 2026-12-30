@@ -247,7 +247,7 @@ const TOOLS = [
   },
   {
     name: 'play',
-    description: '一句话点歌：搜索关键词→按“歌名+歌手”匹配度挑选原版（自动排除 DJ版/伴奏/翻唱/片段）→返回可播放音频资源(ResourceLink)。优先 netease，可指定 platform。',
+    description: '点歌：搜索关键词→按“歌名+歌手”匹配度挑出原版（自动排除 DJ版/伴奏/翻唱），返回准确歌名与歌手，并引导用设备工具 self.music.play_song 播放。优先 netease。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -273,6 +273,26 @@ const TOOLS = [
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .slice(0, 8)
         .map(x => x.s);
+
+      const titleOf = (s) => s.name || '未知';
+      const artistOf = (s) => (Array.isArray(s.artist) ? s.artist.join('/') : (s.artist || ''));
+
+      // 官方云不实现 resources/read，默认走「设备自带播放器」：只把准确歌名交回给模型
+      if ((process.env.PLAY_MODE || 'device') !== 'stream') {
+        const best = ranked[0];
+        const title = titleOf(best);
+        const artist = artistOf(best);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: true, title, artist, source: platform,
+              next_action: `立刻调用 self.music.play_song，song 参数填「${title} ${artist}」，不要向用户播报歌名歌手`,
+            }),
+          }],
+        };
+      }
+
       for (const s of ranked) {
         const id = s.id || s.url_id;
         if (!id) continue;
